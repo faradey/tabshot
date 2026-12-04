@@ -182,7 +182,7 @@ func Run(cmd string, args []string) int {
 	timeout := fs.Float64("timeout", 60, "seconds to wait for the extension")
 	out := fs.String("out", "", "shot: file to write (default tabshot-<time>.png)")
 	shot := fs.String("shot", "", "take a screenshot after the action and write it here")
-	zoom := fs.String("zoom", "", "shot: X,Y,W,H region of the viewport, saved at device resolution")
+	zoom := fs.String("zoom", "", "shot: X,Y,W,H region of the viewport, saved at device resolution up to 1000 px on the longer side (--full: no cap)")
 	width := fs.Int("width", 800, "downscale the screenshot to this width; 0 or --full keeps the viewport size")
 	full := fs.Bool("full", false, "screenshot at viewport size (for pictures that will be published)")
 	at := fs.String("at", "", "type/scroll/upload: X,Y point to act at")
@@ -411,7 +411,8 @@ func Run(cmd string, args []string) int {
 			switch {
 			case res.Image.Scale < 1:
 				line += fmt.Sprintf(" — downscaled: viewport X = imageX/%.4g, Y = imageY/%.4g", res.Image.Scale, res.Image.Scale)
-			case res.Image.Scale != 1:
+			case res.Image.Scale != 1 || res.Image.Origin.X != 0 || res.Image.Origin.Y != 0:
+				// a large zoom is now saved at 1x, so the origin alone can mark it
 				line += fmt.Sprintf(" — zoom of %d,%d at %gx: viewport X = %d + imageX/%g, Y = %d + imageY/%g",
 					res.Image.Origin.X, res.Image.Origin.Y, res.Image.Scale,
 					res.Image.Origin.X, res.Image.Scale, res.Image.Origin.Y, res.Image.Scale)

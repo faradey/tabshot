@@ -760,6 +760,8 @@ async function captureTab(windowId, format) {
   );
 }
 
+const ZOOM_MAX_SIDE = 1000;
+
 async function capture(tab, zoom, width, covered = false) {
   const vp = await exec(tab.id, 0, pageMeasure, []);
   const dataUrl = covered ? await captureCovered(tab.id) : await captureTab(tab.windowId, "png");
@@ -779,7 +781,12 @@ async function capture(tab, zoom, width, covered = false) {
     sy = clamp(num(zoom.y), 0, vp.h - 1);
     sw = clamp(num(zoom.w), 1, vp.w - sx);
     sh = clamp(num(zoom.h), 1, vp.h - sy);
-    scale = k;
+    // Native resolution is for small regions. A large region at 2x is a
+    // 1760x2006 file (an 880x1003 zoom, measured 2026-12-04: 60 such frames in
+    // one agent's week) and costs the reader ~2.5x the tokens of the same
+    // region at 1x. So the longer side is held to ZOOM_MAX_SIDE, never below
+    // the CSS grid; --full (no width sent) keeps native resolution.
+    scale = width > 0 ? Math.min(k, Math.max(1, ZOOM_MAX_SIDE / Math.max(sw, sh))) : k;
     ow = Math.round(sw * scale);
     oh = Math.round(sh * scale);
   }

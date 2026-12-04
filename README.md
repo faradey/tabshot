@@ -160,7 +160,10 @@ tabshot reload
   brought down to the CSS grid first, so `--full` of a 1600×900 viewport is a
   1600×900 file.
 - `--zoom` saves a region at the screen's native resolution, for reading
-  small targets. The output line says how to map its pixels back.
+  small targets. The output line says how to map its pixels back. The longer
+  side is held to 1000 px, never below the CSS grid: an 880×1003 zoom on a 2×
+  screen is an 880×1003 file, not 1760×2006 (~2.5× the tokens for whoever
+  reads it, 2026-12-04). `--full` lifts the cap.
 - `--shot F` on any action takes a screenshot after it, saving a round trip.
 - `resize` sets the **viewport** (not the window) to exactly `W×H`.
 - `type` inserts text into whatever has focus, or into what `--at` clicks
