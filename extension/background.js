@@ -864,6 +864,14 @@ async function resolveFocus(tabId) {
 // together, the DOM order the parent counted in.
 async function childFrame(tabId, parentId, want) {
   const frames = (await chrome.webNavigation.getAllFrames({ tabId })) || [];
+  if (want.blank) {
+    // Written-by-page frames report about:blank; they are counted in creation order.
+    const blanks = frames
+      .filter((f) => f.parentFrameId === parentId && f.url && f.url.startsWith("about:"))
+      .sort((a, b) => a.frameId - b.frameId);
+    if (Number.isInteger(want.index) && want.index >= 0 && want.index < blanks.length) return blanks[want.index].frameId;
+    throw new Error("the point is inside a frame written by the page that this extension cannot tell apart from its siblings");
+  }
   const kids = frames.filter((f) => f.parentFrameId === parentId && f.url && !f.url.startsWith("about:"));
   const hostOf = (u) => { try { return new URL(u).host; } catch { return ""; } };
   if (want.url) {
@@ -988,6 +996,17 @@ function pageMeasure() {
 // sibling card fields apart.
 function pageHitTest(x, y) {
   const describe = (el) => {
+    // An iframe with no src (or javascript:/about:blank) gets its document
+    // written by the page, as rich-text editors do. Its src resolves to the
+    // page itself, so it is described by its place among such frames instead.
+    const src = el.getAttribute("src") || "";
+    if (!src || src.startsWith("javascript:") || src === "about:blank") {
+      const blanks = [...document.querySelectorAll("iframe, frame")].filter((f) => {
+        const s = f.getAttribute("src") || "";
+        return !s || s.startsWith("javascript:") || s === "about:blank";
+      });
+      return { blank: true, host: "", url: "", index: blanks.indexOf(el) };
+    }
     let host = "";
     let url = "";
     try { url = new URL(el.src, location.href).href; host = new URL(url).host; } catch {}
@@ -1007,6 +1026,17 @@ function pageHitTest(x, y) {
 
 function pageFocusedFrame() {
   const describe = (el) => {
+    // An iframe with no src (or javascript:/about:blank) gets its document
+    // written by the page, as rich-text editors do. Its src resolves to the
+    // page itself, so it is described by its place among such frames instead.
+    const src = el.getAttribute("src") || "";
+    if (!src || src.startsWith("javascript:") || src === "about:blank") {
+      const blanks = [...document.querySelectorAll("iframe, frame")].filter((f) => {
+        const s = f.getAttribute("src") || "";
+        return !s || s.startsWith("javascript:") || s === "about:blank";
+      });
+      return { blank: true, host: "", url: "", index: blanks.indexOf(el) };
+    }
     let host = "";
     let url = "";
     try { url = new URL(el.src, location.href).href; host = new URL(url).host; } catch {}

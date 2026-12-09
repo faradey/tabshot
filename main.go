@@ -36,6 +36,7 @@ refuses a domain that is not on its allow list.
   tabshot key     --domain D Enter|Tab|Escape|Backspace|ArrowDown|...
   tabshot scroll  --domain D DX DY [--at X,Y]    scroll the scrollable under the point (default: centre)
   tabshot refresh --domain D
+  tabshot raise   --domain D                     bring the Chrome window holding D's tab to the front (macOS)
   tabshot resize  --domain D W H                 make the viewport exactly W×H CSS pixels
   tabshot upload  --domain D --at X,Y FILE...    hand local files to the file field or drop zone
                                                  at the point, as if picked in the file dialog
@@ -71,6 +72,8 @@ func main() {
 		code = client.Session(args)
 	case "reload":
 		code = client.Reload(args)
+	case "raise":
+		code = raiseWindow(args)
 	case "status", "shot", "click", "type", "key", "scroll", "refresh", "resize", "open", "upload":
 		code = client.Run(cmd, args)
 	case "help", "-h", "--help":
