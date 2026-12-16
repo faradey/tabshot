@@ -481,6 +481,8 @@ async function handle(cmd, c) {
     out.note = `the page moved to ${after} — use --domain ${after} from here`;
   }
 
+  if (cmd.action !== "shot" && cmd.action !== "resize") actedSince.add(tab.id);
+
   if (cmd.action === "shot" || cmd.shot) {
     tab = await chrome.tabs.get(tab.id);
     if (!(await canCapture(tab))) {
@@ -490,6 +492,13 @@ async function handle(cmd, c) {
       return out;
     }
     const width = cmd.width != null ? num(cmd.width) : 0;
+    if (await recentlyCovered(tab.id)) {
+      shotNote(out, "it was covered a moment ago");
+      const direct = await capture(tab, cmd.zoom, width, true);
+      await markCovered(tab.id);
+      delete direct.frame;
+      return Object.assign(out, direct);
+    }
     let shot, failed;
     try {
       shot = await capture(tab, cmd.zoom, width);
@@ -500,16 +509,20 @@ async function handle(cmd, c) {
     // and typing still land (README, Limits): on 2026-10-23 a form took three
     // rows of text and a tab switch, and every `--shot` showed it empty. The
     // only trace is a frame identical to the one before an action that should
-    // have changed it — or a capture that fails outright.
-    const stale = !failed && cmd.action !== "shot" && cmd.action !== "resize" && shot.frame === lastFrame.get(tab.id);
-    if (shot) lastFrame.set(tab.id, shot.frame);
+    // have changed it — or a capture that fails outright. A plain `shot` after
+    // an action without `--shot` is judged by the same rule.
+    const stale = !failed && cmd.action !== "resize" && actedSince.has(tab.id) && shot.frame === lastFrame.get(tab.id);
+    if (shot) {
+      lastFrame.set(tab.id, shot.frame);
+      actedSince.delete(tab.id);
+    }
     if ((failed || stale) && (await coveredAllowed())) {
       // The debugger renders the page itself, covered or not. Only the
       // ordinary frame is remembered above: the two encoders differ byte for
       // byte, and the next stale check compares ordinary frames.
       shot = await capture(tab, cmd.zoom, width, true);
-      const why = failed ? `the normal capture failed: ${safeError(failed)}` : "the normal capture was a stale frame";
-      out.note = `${COVERED} (${why})` + (out.note ? ` (also: ${out.note})` : "");
+      await markCovered(tab.id);
+      shotNote(out, failed ? `the normal capture failed: ${safeError(failed)}` : "the normal capture was a stale frame");
     } else if (failed) {
       throw failed;
     } else if (stale) {
@@ -523,8 +536,35 @@ async function handle(cmd, c) {
 
 // The last raw frame captured per tab, by digest: see the stale-frame check.
 const lastFrame = new Map();
+// Tabs acted on since that frame was taken.
+const actedSince = new Set();
 const STALE_FRAME = "frame identical to the previous shot of this tab — if the action should have changed the page, the window is likely covered and this is a stale frame: make it visible and shoot again before trusting it (or turn on \"Capture covered windows\")";
 const COVERED = "the window is covered, so this frame was taken through the debugger";
+
+function shotNote(out, why) {
+  out.note = `${COVERED} (${why})` + (out.note ? ` (also: ${out.note})` : "");
+}
+
+// Once a window is found covered, its next shots go straight to the debugger.
+// The normal capture of a covered window fails on one call and answers with an
+// old frame on the next, and after a debugger shot there is no ordinary frame
+// to compare that one with: on 2026-12-16 a picked <select> option and an
+// uploaded file both looked missing, with no note. Every covered shot renews
+// the mark; a window left alone for the whole period is tried normally again.
+// In session storage, because the service worker is put to sleep in between.
+const COVERED_FOR = 10 * 60 * 1000;
+async function recentlyCovered(tabId) {
+  if (!(await coveredAllowed())) return false;
+  const { covered } = await chrome.storage.session.get({ covered: {} });
+  return Date.now() - (covered[tabId] || 0) < COVERED_FOR;
+}
+
+async function markCovered(tabId) {
+  const { covered } = await chrome.storage.session.get({ covered: {} });
+  const now = Date.now();
+  const kept = Object.fromEntries(Object.entries(covered).filter(([, at]) => now - at < COVERED_FOR));
+  await chrome.storage.session.set({ covered: { ...kept, [tabId]: now } });
+}
 
 // "Capture covered windows" in the options. Chrome refuses `debugger` as an
 // optional permission (the request is declined without a prompt), so the
@@ -592,14 +632,17 @@ async function open(cmd, domain, tabs, allowList) {
     const width = cmd.width != null ? num(cmd.width) : 0;
     let shot;
     try {
+      if (await recentlyCovered(tab.id)) throw new Error("it was covered a moment ago");
       shot = await capture(tab, null, width);
       lastFrame.set(tab.id, shot.frame);
+      actedSince.delete(tab.id);
     } catch (err) {
       // `open` lands in a window of tabshot's own, often behind the owner's:
       // "image readback failed" here on 2026-10-24.
       if (!(await coveredAllowed())) throw err;
       shot = await capture(tab, null, width, true);
-      out.note = `${COVERED} (the normal capture failed: ${safeError(err)})`;
+      await markCovered(tab.id);
+      out.note = `${COVERED} (no normal capture: ${safeError(err)})`;
     }
     delete shot.frame;
     Object.assign(out, shot);

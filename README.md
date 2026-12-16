@@ -251,7 +251,11 @@ there, one at a time or all; a **record** switch turns recording off.
   With **"Capture covered windows"** on in the options, that frame — or a
   capture that failed — is taken again through the debugger
   (`Page.captureScreenshot`, attached for the one picture), and the note says
-  so. Chrome refuses `debugger` as an optional permission, so the manifest
+  so. From then on that tab's shots go straight to the debugger, until ten
+  minutes pass without one: a covered window fails one capture and answers the
+  next with an old frame, and nothing marks that frame as old (measured
+  2026-12-16 on an import form: a picked option and an uploaded file looked
+  missing). Chrome refuses `debugger` as an optional permission, so the manifest
   holds it; the switch is off by default and nothing uses it until it is on.
 - **A tab mid-redirect is on neither host.** A navigation that hops through
   another subdomain (a sign-in bounce) leaves no tab on the domain asked for
