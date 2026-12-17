@@ -493,14 +493,18 @@ async function handle(cmd, c) {
       return out;
     }
     const width = cmd.width != null ? num(cmd.width) : 0;
+    let shot, failed, noDebugger;
     if (await recentlyCovered(tab.id)) {
-      shotNote(out, "it was covered a moment ago");
-      const direct = await capture(tab, cmd.zoom, width, true);
-      await markCovered(tab.id);
-      delete direct.frame;
-      return Object.assign(out, direct);
+      try {
+        const direct = await capture(tab, cmd.zoom, width, true);
+        shotNote(out, "it was covered a moment ago");
+        await markCovered(tab.id);
+        delete direct.frame;
+        return Object.assign(out, direct);
+      } catch (err) {
+        noDebugger = err; // the normal capture below may still work
+      }
     }
-    let shot, failed;
     try {
       shot = await capture(tab, cmd.zoom, width);
     } catch (err) {
@@ -517,17 +521,28 @@ async function handle(cmd, c) {
       lastFrame.set(tab.id, shot.frame);
       actedSince.delete(tab.id);
     }
-    if ((failed || stale) && (await coveredAllowed())) {
+    let retaken;
+    if ((failed || stale) && !noDebugger && (await coveredAllowed())) {
       // The debugger renders the page itself, covered or not. Only the
       // ordinary frame is remembered above: the two encoders differ byte for
       // byte, and the next stale check compares ordinary frames.
-      shot = await capture(tab, cmd.zoom, width, true);
+      try {
+        retaken = await capture(tab, cmd.zoom, width, true);
+      } catch (err) {
+        noDebugger = err;
+      }
+    }
+    if (retaken) {
+      shot = retaken;
       await markCovered(tab.id);
       shotNote(out, failed ? `the normal capture failed: ${safeError(failed)}` : "the normal capture was a stale frame");
     } else if (failed) {
-      throw failed;
-    } else if (stale) {
-      out.note = STALE_FRAME + (out.note ? ` (also: ${out.note})` : "");
+      // With the debugger tried as well, its reason is the one to act on.
+      throw noDebugger || failed;
+    } else if (stale || noDebugger) {
+      out.note = (stale ? STALE_FRAME : UNSURE_FRAME)
+        + (noDebugger ? ` (no debugger capture: ${safeError(noDebugger)})` : "")
+        + (out.note ? ` (also: ${out.note})` : "");
     }
     delete shot.frame;
     Object.assign(out, shot);
@@ -540,6 +555,7 @@ const lastFrame = new Map();
 // Tabs acted on since that frame was taken.
 const actedSince = new Set();
 const STALE_FRAME = "frame identical to the previous shot of this tab — if the action should have changed the page, the window is likely covered and this is a stale frame: make it visible and shoot again before trusting it (or turn on \"Capture covered windows\")";
+const UNSURE_FRAME = "this window was covered a moment ago, so this ordinary frame may be an old one — make the window visible and shoot again if it contradicts what was done";
 const COVERED = "the window is covered, so this frame was taken through the debugger";
 
 function shotNote(out, why) {
@@ -576,9 +592,21 @@ async function coveredAllowed() {
   return (await chrome.storage.local.get({ coveredCapture: false })).coveredCapture === true;
 }
 
+const FOREIGN_FRAME = "another extension (a password manager?) has a frame open in this page, and Chrome then refuses to photograph a covered window — make the window visible, or leave that field, and shoot again";
+
 async function captureCovered(tabId) {
   const target = { tabId };
-  await within(chrome.debugger.attach(target, "1.3"), 5000, "attaching the debugger");
+  try {
+    await within(chrome.debugger.attach(target, "1.3"), 5000, "attaching the debugger");
+  } catch (err) {
+    // A password manager puts its suggestions into the page as an iframe of its
+    // own, and Chrome refuses the debugger for the whole tab while it is there:
+    // "Cannot access a chrome-extension:// URL of different extension". Passed
+    // on as it was, that read as a missing allow-list entry (2026-12-17, an
+    // e-mail field in a cloud console).
+    if (/chrome-extension:/.test(String(err && err.message))) throw new Error(FOREIGN_FRAME);
+    throw err;
+  }
   try {
     const r = await within(
       chrome.debugger.sendCommand(target, "Page.captureScreenshot", { format: "png", fromSurface: true }),
@@ -631,13 +659,24 @@ async function open(cmd, domain, tabs, allowList) {
       return out;
     }
     const width = cmd.width != null ? num(cmd.width) : 0;
-    let shot;
-    try {
-      if (await recentlyCovered(tab.id)) throw new Error("it was covered a moment ago");
+    let shot, noDebugger;
+    const wasCovered = await recentlyCovered(tab.id);
+    if (wasCovered) {
+      try {
+        shot = await capture(tab, null, width, true);
+        await markCovered(tab.id);
+        out.note = `${COVERED} (it was covered a moment ago)`;
+      } catch (err) {
+        noDebugger = err;
+      }
+    }
+    if (!shot) try {
       shot = await capture(tab, null, width);
       lastFrame.set(tab.id, shot.frame);
       actedSince.delete(tab.id);
+      if (noDebugger) out.note = `${UNSURE_FRAME} (no debugger capture: ${safeError(noDebugger)})`;
     } catch (err) {
+      if (noDebugger) throw noDebugger;
       // `open` lands in a window of tabshot's own, often behind the owner's:
       // "image readback failed" here on 2026-10-24.
       if (!(await coveredAllowed())) throw err;

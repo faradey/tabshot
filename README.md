@@ -262,6 +262,12 @@ there, one at a time or all; a **record** switch turns recording off.
   2026-12-16 on an import form: a picked option and an uploaded file looked
   missing). Chrome refuses `debugger` as an optional permission, so the manifest
   holds it; the switch is off by default and nothing uses it until it is on.
+- **Another extension's frame in the page blocks the debugger.** A password
+  manager shows its suggestions as an iframe of its own, and while it is there
+  Chrome refuses to attach to that tab. The shot is then taken the normal way
+  with a `note:` that it may be an old frame, and if that fails too the error
+  says what is in the way. Leaving the field does not always remove the frame;
+  moving on in the form did (2026-12-17, an e-mail field in a cloud console).
 - **A tab mid-redirect is on neither host.** A navigation that hops through
   another subdomain (a sign-in bounce) leaves no tab on the domain asked for
   for a second or two. While any tab is still loading, a command waits up to
