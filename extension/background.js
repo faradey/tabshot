@@ -2,28 +2,23 @@
 // each with pixels or ok/error. Nothing here returns page text, DOM, cookies or
 // URLs — the result objects below are the complete list of what can leave.
 
-importScripts("recorder.js");
+importScripts("allowlist.js", "recorder.js");
 
-const DEFAULTS = { domains: [], port: 47831, token: "", acceptTest: false };
-
-// "Accept .test hosts": the whole .test TLD (RFC 2606, reserved for local
-// development, so stands like senge.test) counts as one allow-list entry, off
-// by default. Like a listed domain it counts only while Chrome holds the host
-// permission for it; the options page grants and removes both together.
-const TEST_TLD = "test";
-const TEST_ORIGIN = "*://*.test/*";
+const DEFAULTS = { ...LIST_DEFAULTS, port: 47831, token: "", acceptTest: false };
 
 // The tab the last command acted on, and whether it typed into a secret field:
 // what recordStep needs after the answer has gone out. Reset per command.
 let recTabId = null;
 let recSecret = false;
 
-// The allow list every check below uses: the listed domains, plus the .test TLD
-// when the switch is on and Chrome still holds its host permission.
+// The settings, with the allow list every check below uses as `allow`: the
+// listed domains split by their switch, plus the .test TLD when its own switch
+// is on and Chrome still holds its host permission.
 async function config() {
   const c = await chrome.storage.local.get(DEFAULTS);
-  const test = c.acceptTest && (await chrome.permissions.contains({ origins: [TEST_ORIGIN] }));
-  return { ...c, domains: test ? [...c.domains, TEST_TLD] : c.domains };
+  const allow = splitList(c);
+  if (c.acceptTest && (await chrome.permissions.contains({ origins: [TEST_ORIGIN] }))) allow.on.push(TEST_TLD);
+  return { ...c, allow };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -70,9 +65,13 @@ async function pollLoop() {
       // command answered "extension is not connected" (2026-10-24, a click
       // in a covered window after a debugger capture). The CLI gives up at
       // 60 s, so a command gets 55.
+      //
+      // The settings are read again here: `c` is from before the poll, which
+      // hangs for up to 25 s, and a domain switched off meanwhile must refuse
+      // the very next command.
       let res;
       try {
-        res = await within(handle(cmd, c), 55000, "the command");
+        res = await within(handle(cmd, await config()), 55000, "the command");
       } catch (e) {
         res = { ok: false, error: safeError(e) };
       }
@@ -90,7 +89,7 @@ async function pollLoop() {
       // that left the allow list is written down without its picture.
       try {
         let tab = recTabId != null ? await chrome.tabs.get(recTabId).catch(() => null) : null;
-        if (tab && !allowed(hostOf(tab), c.domains)) tab = null;
+        if (tab && !allowed(hostOf(tab), (await config()).allow)) tab = null;
         await within(recordStep(cmd, res, tab, recSecret), 15000, "recording the step");
       } catch {
         // a recording failure must never stop the poll loop
@@ -146,8 +145,8 @@ chrome.action.onClicked.addListener(async (tab) => {
     await chrome.action.setTitle({ tabId: tab.id, title: "tabshot: share this tab" });
     return;
   }
-  const { domains } = await config();
-  if (!onAllowList(tab, domains)) {
+  const { allow } = await config();
+  if (!onAllowList(tab, allow)) {
     await chrome.action.setBadgeText({ tabId: tab.id, text: "no" });
     await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#c33" });
     await chrome.action.setTitle({ tabId: tab.id, title: "tabshot: this site is not on the allow list (extension options)" });
@@ -321,19 +320,21 @@ async function handle(cmd, c) {
     return { ok: true, note: "the extension is reloading — give it a few seconds" };
   }
   if (cmd.action === "status" && !cmd.domain) {
-    return { ok: true, allowed: c.domains.map((d) => (d === TEST_TLD ? "*.test" : d)) };
+    return { ok: true, allowed: c.allow.on.map((d) => (d === TEST_TLD ? "*.test" : d)) };
   }
   if (cmd.action === "session") {
     return await sessionCommand(cmd);
   }
   const domain = String(cmd.domain || "").toLowerCase();
   if (!domain) return { ok: false, error: "no domain given" };
-  if (!allowed(domain, c.domains)) {
+  if (!allowed(domain, c.allow)) {
     return { ok: false, error: `domain ${domain} is not on the allow list` };
   }
-  const find = () => chrome.tabs.query({ url: [`*://${domain}/*`, `*://*.${domain}/*`] });
+  // The query takes in every sub-domain, and one of them may be switched off.
+  const find = async () => (await chrome.tabs.query({ url: [`*://${domain}/*`, `*://*.${domain}/*`] }))
+    .filter((t) => onAllowList(t, c.allow));
   if (cmd.action === "open") {
-    const r = await open(cmd, domain, await find(), c.domains);
+    const r = await open(cmd, domain, await find(), c.allow);
     const own = await ownTabs(await find());
     if (own.length) recTabId = pickTab(own).id;
     return r;
@@ -362,7 +363,7 @@ async function handle(cmd, c) {
     // four rounds (2026-10-09) while the editor sat open one domain over. The
     // hosts named here are on the allow list, so nothing leaves that the
     // caller did not already name.
-    const elsewhere = await ownHosts(c.domains);
+    const elsewhere = await ownHosts(c.allow);
     if (elsewhere.length) {
       return { ok: false, error: `no open tab for ${domain} — tabshot's window is on ${elsewhere.join(", ")}: retry with --domain ${elsewhere[0]}` };
     }
@@ -378,7 +379,7 @@ async function handle(cmd, c) {
     if (!source) {
       return { ok: false, error: `tab not shared — click the tabshot icon on the ${domain} tab (again if it moved to another site), then retry` };
     }
-    const r = await openWindow(source.url, c.domains);
+    const r = await openWindow(source.url, c.allow);
     if (r.error) return { ok: false, error: r.error };
     tab = r.tab;
   }
@@ -390,7 +391,7 @@ async function handle(cmd, c) {
     case "shot":
       break;
     case "click": {
-      const p = await resolvePoint(tab.id, num(cmd.x), num(cmd.y));
+      const p = await resolvePoint(tab.id, num(cmd.x), num(cmd.y), c.allow);
       // A click that navigates lands on a page that is "complete" before it
       // draws: `click --shot` on a back arrow to the Partners listing overview
       // gave the bare header (2026-10-10). Comparing tab.url after the click
@@ -412,12 +413,12 @@ async function handle(cmd, c) {
     case "type": {
       let frameId;
       if (cmd.x != null && cmd.y != null) {
-        const p = await resolvePoint(tab.id, num(cmd.x), num(cmd.y));
+        const p = await resolvePoint(tab.id, num(cmd.x), num(cmd.y), c.allow);
         await exec(tab.id, p.frameId, pageClick, [p.x, p.y]);
         await sleep(100);
         frameId = p.frameId;
       } else {
-        frameId = await resolveFocus(tab.id);
+        frameId = await resolveFocus(tab.id, c.allow);
       }
       const typed = await exec(tab.id, frameId, pageType, [String(cmd.text ?? ""), !!cmd.replace, !!cmd.noCommit]);
       if (!typed) return { ok: false, error: "no editable element has focus (or no option of a select matches) — give --at X,Y" };
@@ -426,7 +427,7 @@ async function handle(cmd, c) {
       break;
     }
     case "key": {
-      const frameId = await resolveFocus(tab.id);
+      const frameId = await resolveFocus(tab.id, c.allow);
       await exec(tab.id, frameId, pageKey, [String(cmd.key || "Enter")]);
       await settle(tab.id);
       break;
@@ -435,7 +436,7 @@ async function handle(cmd, c) {
       const vp = await exec(tab.id, 0, pageMeasure, []);
       const x = cmd.x != null ? num(cmd.x) : Math.floor(vp.w / 2);
       const y = cmd.y != null ? num(cmd.y) : Math.floor(vp.h / 2);
-      const p = await resolvePoint(tab.id, x, y);
+      const p = await resolvePoint(tab.id, x, y, c.allow);
       await exec(tab.id, p.frameId, pageScroll, [p.x, p.y, num(cmd.dx), num(cmd.dy)]);
       await sleep(250);
       break;
@@ -456,7 +457,7 @@ async function handle(cmd, c) {
     case "upload": {
       const files = Array.isArray(cmd.files) ? cmd.files : [];
       if (!files.length) return { ok: false, error: "no files given" };
-      const p = await resolvePoint(tab.id, num(cmd.x), num(cmd.y));
+      const p = await resolvePoint(tab.id, num(cmd.x), num(cmd.y), c.allow);
       const r = await exec(tab.id, p.frameId, pageUpload, [p.x, p.y, files]);
       if (!r || r.error) return { ok: false, error: (r && r.error) || "the page did not take the files" };
       out.files = r.files;
@@ -474,7 +475,7 @@ async function handle(cmd, c) {
   tab = await chrome.tabs.get(tab.id);
   const after = hostOf(tab);
   if (after && after !== before) {
-    if (!allowed(after, c.domains)) {
+    if (!allowed(after, c.allow)) {
       out.note = LEFT_ALLOW_LIST;
       return out;
     }
@@ -762,10 +763,6 @@ const num = (v) => {
   return Math.round(n);
 };
 
-function allowed(domain, list) {
-  return list.some((d) => domain === d || domain.endsWith("." + d));
-}
-
 // The most recently used matching tab; the active one wins a tie.
 function pickTab(tabs) {
   return [...tabs].sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0) || (b.active ? 1 : 0) - (a.active ? 1 : 0))[0];
@@ -877,26 +874,38 @@ async function exec(tabId, frameId, func, args) {
 // converting the point into that frame's coordinates. Frames are matched by
 // the host of the iframe's src against the frame's url; that is enough for one
 // embedded app per page, which is the case this exists for.
-async function resolvePoint(tabId, x, y) {
+async function resolvePoint(tabId, x, y, allow) {
   let frameId = 0;
   for (let depth = 0; depth < 6; depth++) {
     const hit = await exec(tabId, frameId, pageHitTest, [x, y]);
     if (!hit || hit.kind !== "frame") return { frameId, x, y };
     frameId = await childFrame(tabId, frameId, hit);
+    await refuseSwitchedOff(tabId, frameId, allow);
     x -= hit.left;
     y -= hit.top;
   }
   throw new Error("iframes nested too deep");
 }
 
-async function resolveFocus(tabId) {
+async function resolveFocus(tabId, allow) {
   let frameId = 0;
   for (let depth = 0; depth < 6; depth++) {
     const f = await exec(tabId, frameId, pageFocusedFrame, []);
     if (!f) return frameId;
     frameId = await childFrame(tabId, frameId, f);
+    await refuseSwitchedOff(tabId, frameId, allow);
   }
   return frameId;
+}
+
+// Chrome keeps us out of an iframe whose domain was never granted, but not out
+// of a switched-off one: an enabled parent domain's access covers it, and so
+// does "Capture without a click". So that refusal is made here.
+async function refuseSwitchedOff(tabId, frameId, allow) {
+  const f = await chrome.webNavigation.getFrame({ tabId, frameId });
+  if (f && switchedOff(hostOf(f), allow)) {
+    throw new Error("that iframe's domain is switched off in the extension's options");
+  }
 }
 
 // Find the tab frame behind an iframe the parent described (the `describe`

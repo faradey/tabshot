@@ -35,7 +35,8 @@ on your own computer. This policy covers the extension.
 ## Your control
 
 - Only domains you put on the allow list are ever touched; Chrome asks you to
-  grant access to each. The one exception is the "Accept .test hosts" switch,
+  grant access to each. A domain can be switched off or removed at any time,
+  which also gives that access back. The one exception is the "Accept .test hosts" switch,
   off by default: turned on, Chrome asks once for access to all `.test` sites,
   and those become allowed as a whole until you turn it off.
 - Recording can be switched off on the **Recorded sessions** page, where

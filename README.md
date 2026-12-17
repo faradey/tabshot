@@ -46,7 +46,11 @@ tabshot serve  ──── long-poll ────►  extension (service worker
 
 The allow list lives in the extension's options and is also exactly the set
 of host permissions the extension holds: adding a domain prompts Chrome,
-removing one gives the permission back. The one extra entry is the whole
+removing one gives the permission back. Each domain has a switch: off, it stays
+in the list but is refused as if it were not there, from the very next command,
+and its permission is given back too. Where entries overlap the most specific
+one decides, so `shop.example.com` switched off is refused, with everything
+under it, while `example.com` is on. The one extra entry is the whole
 `.test` TLD, behind its own switch ("Accept .test hosts", off by default); it
 holds `*://*.test/*` only while that switch is on.
 
@@ -65,8 +69,9 @@ inode, and macOS then kills the restarted daemon at launch with
 closed (measured 2026-10-10).
 
 Then in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** →
-the `extension/` directory. Open the extension's options, paste the token,
-list the allowed domains, Save (Chrome asks for host access to those domains).
+the `extension/` directory. Open the extension's options, paste the token
+and Save, then type each domain and press **Add** (Chrome asks for host access
+to it). The list acts at once; Save is for the port, the token and the idle time.
 Stands on `.test` need not be listed one by one: tick **Accept .test hosts**
 (Chrome asks for access to every `*.test` site, once).
 
