@@ -1095,7 +1095,23 @@ function pageFocusedFrame() {
   return null;
 }
 
+// Web components (Polaris, Shoelace) keep their real <input> inside a shadow
+// root, where `elementFromPoint` and `activeElement` of the document stop at the
+// host element. Measured 2026-12-17 on a Shopify admin form: the name fields
+// refused `type` with "no editable element has focus". So the three functions
+// below go down through the roots; `chrome.dom` opens the closed ones too, which
+// only an extension can do. Each carries its own copy of the helpers, because
+// executeScript ships one function and nothing it refers to.
 function pageClick(x, y) {
+  const rootOf = (n) => {
+    if (n.shadowRoot) return n.shadowRoot;
+    try { return chrome.dom.openOrClosedShadowRoot(n); } catch { return null; }
+  };
+  const active = () => {
+    let a = document.activeElement;
+    for (let r = a && rootOf(a); r && r.activeElement; r = rootOf(a)) a = r.activeElement;
+    return a;
+  };
   // Chrome is usually not the frontmost window while this runs, and a document
   // without system focus moves `activeElement` on focus() but fires no focus
   // events. Widgets that open on focus — react-select, Headless UI comboboxes —
@@ -1104,7 +1120,7 @@ function pageClick(x, y) {
   // the combobox input, `document.hasFocus()` false, no `focusin` at all. So a
   // change of focus is announced here the way the browser would announce it.
   const announceFocus = (prev) => {
-    const now = document.activeElement;
+    const now = active();
     if (document.hasFocus() || now === prev) return;
     if (prev && prev !== document.body) {
       prev.dispatchEvent(new FocusEvent("blur", { bubbles: false, composed: true, relatedTarget: now }));
@@ -1115,9 +1131,14 @@ function pageClick(x, y) {
       now.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true, relatedTarget: prev }));
     }
   };
-  const el = document.elementFromPoint(x, y);
+  let el = document.elementFromPoint(x, y);
+  for (let r = el && rootOf(el); r; r = rootOf(el)) {
+    const deeper = r.elementFromPoint(x, y);
+    if (!deeper || deeper === el || deeper.getRootNode() !== r) break;
+    el = deeper;
+  }
   if (!el) return false;
-  const before = document.activeElement;
+  const before = active();
   const base = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window };
   const ptr = { ...base, pointerId: 1, pointerType: "mouse", isPrimary: true };
   el.dispatchEvent(new PointerEvent("pointerover", ptr));
@@ -1136,9 +1157,13 @@ function pageClick(x, y) {
   // opened a combobox's list (2026-10-15).
   if (proceed) {
     const inner = el.querySelectorAll("input, textarea, [contenteditable]");
-    const focusable = el.closest("input, textarea, select, button, a, [tabindex], [contenteditable]")
-      || (inner.length === 1 ? inner[0] : null)
-      || el;
+    let focusable = el.closest("input, textarea, select, button, a, [tabindex], [contenteditable]")
+      || (inner.length === 1 ? inner[0] : null);
+    // closest() stops at the shadow root; what holds the focus may be further out.
+    for (let h = el.getRootNode().host; !focusable && h; h = h.getRootNode().host) {
+      focusable = h.closest("button, a, [tabindex], [contenteditable]");
+    }
+    focusable = focusable || el;
     if (typeof focusable.focus === "function") focusable.focus({ preventScroll: true });
   }
   announceFocus(before);
@@ -1149,7 +1174,16 @@ function pageClick(x, y) {
 }
 
 function pageType(text, replace, noCommit) {
-  const el = document.activeElement;
+  const rootOf = (n) => {
+    if (n.shadowRoot) return n.shadowRoot;
+    try { return chrome.dom.openOrClosedShadowRoot(n); } catch { return null; }
+  };
+  const active = () => {
+    let a = document.activeElement;
+    for (let r = a && rootOf(a); r && r.activeElement; r = rootOf(a)) a = r.activeElement;
+    return a;
+  };
+  const el = active();
   if (!el) return false;
   // --replace: select what the field holds so the insertion below replaces
   // it through the same editing pipeline. Synthetic keys cannot select all
@@ -1198,7 +1232,7 @@ function pageType(text, replace, noCommit) {
     const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const set = Object.getOwnPropertyDescriptor(proto, "value").set;
     set.call(el, replace ? text : (el.value || "") + text);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   }
   // A keystroke's commit is more than `input`: forms that validate what they
   // hold read the field on `change` and on the blur that follows, and a form
@@ -1225,7 +1259,16 @@ function pageType(text, replace, noCommit) {
 }
 
 function pageKey(key) {
-  const el = document.activeElement || document.body;
+  const rootOf = (n) => {
+    if (n.shadowRoot) return n.shadowRoot;
+    try { return chrome.dom.openOrClosedShadowRoot(n); } catch { return null; }
+  };
+  const active = () => {
+    let a = document.activeElement;
+    for (let r = a && rootOf(a); r && r.activeElement; r = rootOf(a)) a = r.activeElement;
+    return a;
+  };
+  const el = active() || document.body;
   const codes = { Enter: "Enter", Tab: "Tab", Escape: "Escape", Backspace: "Backspace", Delete: "Delete",
     ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight",
     Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", " ": "Space" };
@@ -1240,14 +1283,22 @@ function pageKey(key) {
     document.execCommand("delete", false);
   }
   if (proceed && key === "Tab") {
-    const all = [...document.querySelectorAll("input, textarea, select, button, a[href], [tabindex]:not([tabindex='-1']), [contenteditable]")]
-      .filter((e) => !e.disabled && e.getClientRects().length);
+    const stops = "input, textarea, select, button, a[href], [tabindex]:not([tabindex='-1']), [contenteditable]";
+    const all = [];
+    const walk = (root) => {
+      for (const e of root.querySelectorAll("*")) {
+        if (e.matches(stops) && !e.disabled && e.getClientRects().length) all.push(e);
+        const r = rootOf(e);
+        if (r) walk(r);
+      }
+    };
+    walk(document);
     const i = all.indexOf(el);
     const next = all[(i + 1) % all.length];
     if (next) {
       next.focus();
       // Same as pageClick: a background document moves focus silently.
-      if (!document.hasFocus() && document.activeElement === next) {
+      if (!document.hasFocus() && active() === next) {
         el.dispatchEvent(new FocusEvent("blur", { bubbles: false, composed: true, relatedTarget: next }));
         el.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true, relatedTarget: next }));
         next.dispatchEvent(new FocusEvent("focus", { bubbles: false, composed: true, relatedTarget: el }));

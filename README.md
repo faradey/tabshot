@@ -285,6 +285,12 @@ there, one at a time or all; a **record** switch turns recording off.
   and `focus`/`focusin` to the new one. And a click whose `mousedown` the page
   cancelled no longer focuses the clicked element itself: cancelling is how a
   widget says it placed focus on its own, and refocusing undid that.
+- **Web components: `click`, `type` and `key` go into shadow roots**, open and
+  closed (`chrome.dom.openOrClosedShadowRoot`). Until 2026-12-17 they stopped
+  at the host element, so on a Shopify admin form the name fields answered
+  `no editable element has focus` — and where another field still held the
+  focus, the text went there with an `ok`. An iframe *inside* a shadow root is
+  still not entered, and `scroll` looks for its scrollable outside the roots.
 - **`type` announces a commit, not only an insert.** Measured 2026-09-18 on
   a hosted checkout (React): with `input` alone the text showed in the field
   while the page's validation reported it empty — email, last name, street
