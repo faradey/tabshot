@@ -44,7 +44,7 @@ CLI (internal/client) --POST /cmd--> daemon (internal/daemon) <--GET /ext/poll (
 
 ## Invariants (the point of the project)
 
-- Nothing returned to the daemon may contain page text, DOM, cookies, URLs or the tab list. Result objects in `handle()` are the complete list of what leaves. Error strings go through `safeError()`, which strips URLs from Chrome's messages.
+- Nothing returned to the daemon may contain page text, DOM, cookies, URLs or the tab list. `copy` hands one field's value to the clipboard and returns its length; `pageFieldValue()` is the only page function that returns content, and only to the service worker. Result objects in `handle()` are the complete list of what leaves. Error strings go through `safeError()`, which strips URLs from Chrome's messages.
 - Every domain-bearing action is checked against `c.allow` in the extension, not only by Chrome permissions.
 - `open` derives the domain from the URL's own host (the CLI rejects a `--domain` that disagrees).
 - Typed text into password/card/OTP fields is recorded as length only (`recSecret`).

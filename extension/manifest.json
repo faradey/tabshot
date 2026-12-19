@@ -10,7 +10,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["activeTab", "tabs", "scripting", "storage", "alarms", "webNavigation", "debugger"],
+  "permissions": ["activeTab", "tabs", "scripting", "storage", "alarms", "webNavigation", "debugger", "offscreen", "clipboardWrite"],
   "host_permissions": ["http://127.0.0.1/*"],
   "optional_host_permissions": ["*://*/*", "<all_urls>"],
   "background": { "service_worker": "background.js" },

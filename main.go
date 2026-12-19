@@ -40,6 +40,8 @@ refuses a domain that is not on its allow list.
   tabshot resize  --domain D W H                 make the viewport exactly W×H CSS pixels
   tabshot upload  --domain D --at X,Y FILE...    hand local files to the file field or drop zone
                                                  at the point, as if picked in the file dialog
+  tabshot copy    --domain D --at X,Y            put the value of the field at the point on the
+                                                 clipboard; only its length is printed
   tabshot open    --url URL [--shot F]           bring an allow-listed page up on request: the
                                                  shared tab on that domain goes there, or a new
                                                  window opens on it. A screenshot of a page opened
@@ -74,7 +76,7 @@ func main() {
 		code = client.Reload(args)
 	case "raise":
 		code = raiseWindow(args)
-	case "status", "shot", "click", "type", "key", "scroll", "refresh", "resize", "open", "upload":
+	case "status", "shot", "click", "type", "key", "scroll", "refresh", "resize", "open", "upload", "copy":
 		code = client.Run(cmd, args)
 	case "help", "-h", "--help":
 		fmt.Print(usage)

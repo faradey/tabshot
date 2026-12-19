@@ -465,6 +465,14 @@ async function handle(cmd, c) {
       await settle(tab.id);
       break;
     }
+    case "copy": {
+      const p = await resolvePoint(tab.id, num(cmd.x), num(cmd.y), c.allow);
+      const r = await exec(tab.id, p.frameId, pageFieldValue, [p.x, p.y]);
+      if (!r || r.error) return { ok: false, error: (r && r.error) || "no field at that point" };
+      await toClipboard(r.value);
+      out.copied = r.value.length; // the length is all that leaves the browser
+      break;
+    }
     default:
       return { ok: false, error: `unknown action ${cmd.action}` };
   }
@@ -898,6 +906,29 @@ function toBase64(blob) {
     r.onerror = () => reject(r.error);
     r.readAsDataURL(blob);
   });
+}
+
+// ---------------------------------------------------------------- clipboard
+
+// A service worker has no clipboard, and a page's own "copy" button is no way
+// round that: it writes only on a real press of the mouse. Measured 2026-12-19
+// on a developer portal that shows an API secret once — with the window raised
+// and Chrome in front, the synthetic click landed and the clipboard stayed as
+// it was. So the extension writes from an offscreen page of its own.
+async function toClipboard(text) {
+  if (!(await chrome.offscreen.hasDocument())) {
+    await chrome.offscreen.createDocument({
+      url: "clipboard.html",
+      reasons: ["CLIPBOARD"],
+      justification: "Put the value of a field on the clipboard when the user's own program asks for it.",
+    });
+  }
+  try {
+    const done = await chrome.runtime.sendMessage({ to: "clipboard", text });
+    if (!done) throw new Error("the clipboard did not take the value");
+  } finally {
+    await chrome.offscreen.closeDocument().catch(() => {});
+  }
 }
 
 // ---------------------------------------------------------------- frames
@@ -1439,6 +1470,31 @@ function pageUpload(x, y, files) {
   el.dispatchEvent(drag("dragover"));
   el.dispatchEvent(drag("drop"));
   return { via: "drop", files: list.length };
+}
+
+// The one page function that returns page content, and only as far as the
+// service worker: the value goes to the clipboard, never into a result.
+// A field the browser or a password manager filled in is refused — that would
+// turn "copy the key this page shows" into "read my saved passwords".
+function pageFieldValue(x, y) {
+  const rootOf = (n) => {
+    if (n.shadowRoot) return n.shadowRoot;
+    try { return chrome.dom.openOrClosedShadowRoot(n); } catch { return null; }
+  };
+  let el = document.elementFromPoint(x, y);
+  for (let r = el && rootOf(el); r; r = rootOf(el)) {
+    const deeper = r.elementFromPoint(x, y);
+    if (!deeper || deeper === el || deeper.getRootNode() !== r) break;
+    el = deeper;
+  }
+  if (!el || !el.matches("input, textarea")) return { error: "no text field at that point" };
+  if (/^(checkbox|radio|file|button|submit|reset|image|hidden)$/.test(el.type)) return { error: "no text field at that point" };
+  const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
+  if (el.matches(":autofill") || /current-password|^cc-|one-time-code/.test(ac)) {
+    return { error: "that field holds a saved password or card, which copy does not read" };
+  }
+  if (!el.value) return { error: "the field is empty" };
+  return { value: el.value };
 }
 
 function pageScroll(x, y, dx, dy) {

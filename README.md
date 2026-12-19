@@ -12,7 +12,8 @@ What the command line **can** receive:
 - whether a tab for a domain is open, and how many
 
 What it **cannot** receive, by the shape of the protocol rather than by
-policy: page text, the DOM, cookies, form values, URLs, the list of other
+policy: page text, the DOM, cookies, form values (`copy` puts one on the
+clipboard and returns its length), URLs, the list of other
 tabs, or anything from a domain not on the allow list (a `.test` host counts
 only while "Accept .test hosts" is on). The extension's
 result objects are the whole list above; there is no "evaluate" and no
@@ -125,6 +126,7 @@ tabshot scroll  --domain D DX DY [--at X,Y]
 tabshot refresh --domain D
 tabshot resize  --domain D W H
 tabshot upload  --domain D --at X,Y FILE...
+tabshot copy    --domain D --at X,Y
 tabshot open    --url URL [--shot F]
 tabshot status  [--domain D]
 tabshot reload
@@ -198,6 +200,14 @@ tabshot reload
   answer says which of the two was used — `via input` or `via drop` — and a
   drop is only as good as the page's drop handler, so check with a shot.
   Several files need an input with `multiple`; 40 MB per command together.
+- `copy` puts the value of the text field at `--at` on the **clipboard** and
+  prints only its length. It is for an API key or secret a site shows once, in
+  a masked field: the value never goes through the daemon or the CLI, into a
+  screenshot or into the recording. A site's own copy button does not do this,
+  because it writes only on a real press of the mouse (measured 2026-12-19).
+  A field filled by the browser or a password manager, or marked as a current
+  password, card or one-time code, is refused. The clipboard is readable by
+  every program on the machine, so move the value on and clear it.
 - Flags come before positional arguments.
 
 ## Session recordings
@@ -325,7 +335,8 @@ there, one at a time or all; a **record** switch turns recording off.
 Trust is per machine: whoever can read `~/.config/tabshot/token` can drive
 the allow-listed tabs, which is the same set of people who can run the CLI.
 The daemon binds to loopback only. The extension asks for `activeTab`,
-`tabs`, `scripting`, `storage`, `alarms`, `webNavigation`, `debugger` and host
+`tabs`, `scripting`, `storage`, `alarms`, `webNavigation`, `debugger`,
+`offscreen` and `clipboardWrite` (both for `copy` alone) and host
 access to exactly the allow list, plus `*.test` only behind the "Accept .test
 hosts" switch; no `cookies`, no `webRequest`. That switch gives up the
 per-domain limit on purpose: every `.test` site can then be photographed and

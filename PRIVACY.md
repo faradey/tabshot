@@ -1,6 +1,6 @@
 # tabshot privacy policy
 
-*Last updated: 2026-11-14*
+*Last updated: 2026-12-19*
 
 tabshot is a browser extension paired with a command-line program that you run
 on your own computer. This policy covers the extension.
@@ -14,6 +14,9 @@ on your own computer. This policy covers the extension.
   `http://127.0.0.1` (your own machine).
 - **The actions it is asked to perform.** Clicks, typed text, keys, scrolls
   and file names of uploads, carried out in tabs on allowed domains.
+- **A field's value, when asked to copy it.** The `copy` command puts the value
+  of one text field on an allowed domain on your clipboard. The program is told
+  only its length. Fields filled with a saved password or card are refused.
 - **Session recordings.** Each action above is recorded in the extension with
   a picture of the tab after it, so you can watch back what was done. Text
   typed into password, payment-card or one-time-code fields is kept as its

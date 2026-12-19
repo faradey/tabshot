@@ -32,6 +32,7 @@ type result struct {
 	Allowed  []string `json:"allowed"`
 	Files    int      `json:"files"`
 	Via      string   `json:"via"`
+	Copied   int      `json:"copied"`
 	Viewport *struct {
 		W   int     `json:"w"`
 		H   int     `json:"h"`
@@ -185,7 +186,7 @@ func Run(cmd string, args []string) int {
 	zoom := fs.String("zoom", "", "shot: X,Y,W,H region of the viewport, saved at device resolution up to 1000 px on the longer side (--full: no cap)")
 	width := fs.Int("width", 800, "downscale the screenshot to this width; 0 or --full keeps the viewport size")
 	full := fs.Bool("full", false, "screenshot at viewport size (for pictures that will be published)")
-	at := fs.String("at", "", "type/scroll/upload: X,Y point to act at")
+	at := fs.String("at", "", "type/scroll/upload/copy: X,Y point to act at")
 	replace := fs.Bool("replace", false, "type: replace the field's whole content instead of inserting at the caret")
 	noCommit := fs.Bool("no-commit", false, "type: insert only, without the change/blur that follows — for a search field that clears on blur")
 	pageURL := fs.String("url", "", "open: the page to bring up, on an allow-listed domain")
@@ -255,6 +256,14 @@ func Run(cmd string, args []string) int {
 	switch cmd {
 	case "status", "refresh", "open":
 		if !need(0) {
+			return 2
+		}
+	case "copy":
+		if !need(0) {
+			return 2
+		}
+		if *at == "" {
+			fmt.Fprintln(os.Stderr, "copy needs --at X,Y: the field whose value goes to the clipboard")
 			return 2
 		}
 	case "shot":
@@ -381,6 +390,8 @@ func Run(cmd string, args []string) int {
 		}
 	case "upload":
 		fmt.Printf("ok — %d file(s) handed over via %s\n", res.Files, res.Via)
+	case "copy":
+		fmt.Printf("ok — %d character(s) copied to the clipboard\n", res.Copied)
 	default:
 		fmt.Println("ok")
 	}
