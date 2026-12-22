@@ -6,14 +6,16 @@
 // exact characters in codes and numbers, and a point to click per line. It
 // is not cheaper than the picture on a dense page (2026-12-22, see README).
 //
-// Two engines, both outside the Go binary (it stays stdlib-only):
+// Three engines, all outside the Go binary (it stays stdlib-only):
 //
 //   - macOS: Apple's Vision framework through `osascript -l JavaScript`.
 //     Shipped with the OS, nothing to install.
+//   - Windows: Windows.Media.Ocr through Windows PowerShell 5.1. Shipped with
+//     Windows 10 and 11; reads the languages installed with their OCR part.
 //   - anywhere: the `tesseract` command, if installed.
 //
-// With neither, the caller is told so and why, never handed an empty list
-// that would read as "no text on the page".
+// With none, the caller is told so and why, never handed an empty list that
+// would read as "no text on the page".
 package ocr
 
 import (
@@ -38,6 +40,9 @@ import (
 //go:embed vision.js
 var visionJS string
 
+//go:embed winocr.ps1
+var winocrPS1 string
+
 // Line is one line of recognised text; the box is in pixels of the image.
 type Line struct {
 	X, Y, W, H int
@@ -57,7 +62,7 @@ func (l Line) Map(scale float64, ox, oy int) Line {
 
 // Engine names the text reader this machine has.
 type Engine struct {
-	Name string // "vision" or "tesseract"
+	Name string // "vision", "windows" or "tesseract"
 	Desc string // for people: "macOS Vision", "tesseract 5.5.1 (eng+rus)"
 	path string
 	langs string
@@ -74,40 +79,109 @@ func Install() string {
 	case "darwin":
 		return "macOS Vision should be there; is osascript on PATH? Or: brew install tesseract"
 	case "windows":
-		return "install tesseract (https://github.com/UB-Mannheim/tesseract/wiki) and put it on PATH"
+		return "Windows OCR needs powershell.exe (Windows PowerShell 5.1) on PATH; or install tesseract (https://github.com/UB-Mannheim/tesseract/wiki) and put it on PATH"
 	default:
 		return "install tesseract: apt install tesseract-ocr (Debian/Ubuntu), dnf install tesseract (Fedora)"
 	}
 }
 
-// Detect finds the engine to use. TABSHOT_OCR=vision|tesseract|off picks one
-// (off: report none — for checking what a caller sees on a machine without
-// one). The error says why there is none and how to get one.
+// Detect finds the engine to use: the one the OS ships first, then
+// tesseract. TABSHOT_OCR=vision|windows|tesseract|off picks one (off: report
+// none — for checking what a caller sees on a machine without one). The
+// error says why there is none and how to get one. Detect only looks for the
+// programs; Probe runs the engine.
 func Detect() (*Engine, error) {
 	want := strings.ToLower(strings.TrimSpace(os.Getenv("TABSHOT_OCR")))
-	switch want {
-	case "", "vision", "tesseract":
-	case "off":
+	finders := map[string]func() (*Engine, error){"vision": vision, "windows": winocr, "tesseract": tesseract}
+	switch {
+	case want == "off":
 		return nil, errors.New("switched off by TABSHOT_OCR=off")
-	default:
-		return nil, fmt.Errorf("TABSHOT_OCR=%s is not one of vision, tesseract, off", want)
+	case want != "":
+		f, ok := finders[want]
+		if !ok {
+			return nil, fmt.Errorf("TABSHOT_OCR=%s is not one of vision, windows, tesseract, off", want)
+		}
+		return f()
+	}
+	order := []string{"tesseract"}
+	switch runtime.GOOS {
+	case "darwin":
+		order = []string{"vision", "tesseract"}
+	case "windows":
+		order = []string{"windows", "tesseract"}
 	}
 	var whyNot []string
-	if want != "tesseract" {
-		if e, err := vision(); err == nil {
+	for _, name := range order {
+		e, err := finders[name]()
+		if err == nil {
 			return e, nil
-		} else if want == "vision" {
-			return nil, err
-		} else if runtime.GOOS == "darwin" {
-			whyNot = append(whyNot, err.Error())
+		}
+		whyNot = append(whyNot, err.Error())
+	}
+	return nil, fmt.Errorf("%s — %s", strings.Join(whyNot, "; "), Install())
+}
+
+// Probe runs the engine once without a picture, for the status line: Windows
+// OCR then names the languages it reads, or says that none is installed.
+// Vision and tesseract were already asked enough by Detect.
+func (e *Engine) Probe() (string, error) {
+	if e.Name != "windows" {
+		return e.Desc, nil
+	}
+	out, err := e.runPS("")
+	if err != nil {
+		return "", err
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "#langs ") {
+			return e.Desc + " (" + strings.TrimSpace(strings.TrimPrefix(l, "#langs ")) + ")", nil
 		}
 	}
-	e, err := tesseract()
-	if err == nil {
-		return e, nil
+	return e.Desc, nil
+}
+
+func winocr() (*Engine, error) {
+	if runtime.GOOS != "windows" {
+		return nil, errors.New("Windows OCR exists on Windows only")
 	}
-	whyNot = append(whyNot, err.Error())
-	return nil, fmt.Errorf("%s — %s", strings.Join(whyNot, "; "), Install())
+	// powershell.exe, not pwsh: only Windows PowerShell 5.1 loads WinRT types
+	// by name. It ships with every Windows 10/11.
+	p, err := exec.LookPath("powershell.exe")
+	if err != nil {
+		return nil, errors.New("powershell.exe not found")
+	}
+	return &Engine{Name: "windows", Desc: "Windows OCR", path: p}, nil
+}
+
+// runPS runs the embedded script, reading file when one is given. The script
+// goes into a temporary .ps1: `-Command -` (script on stdin) ran it without an
+// error and without a single line of output on Windows 11 (2026-12-22) — it
+// reads stdin statement by statement and lost the multi-line blocks.
+func (e *Engine) runPS(file string) (string, error) {
+	tmp, err := os.CreateTemp("", "tabshot-ocr-*.ps1")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.WriteString(winocrPS1)
+	tmp.Close()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, e.path, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", tmp.Name())
+	cmd.Env = append(os.Environ(), "TABSHOT_OCR_FILE="+file)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("Windows OCR took over %s", Timeout)
+	}
+	if err != nil {
+		return "", fmt.Errorf("Windows OCR failed: %s", firstLine(stderr.String(), err))
+	}
+	return string(out), nil
 }
 
 func vision() (*Engine, error) {
@@ -161,9 +235,12 @@ func tesseract() (*Engine, error) {
 func (e *Engine) Read(file string) ([]Line, error) {
 	var lines []Line
 	var err error
-	if e.Name == "vision" {
+	switch e.Name {
+	case "vision":
 		lines, err = e.vision(file)
-	} else {
+	case "windows":
+		lines, err = e.windows(file)
+	default:
 		lines, err = e.tesseract(file)
 	}
 	if err != nil {
@@ -244,37 +321,86 @@ func (e *Engine) vision(file string) ([]Line, error) {
 	return lines, nil
 }
 
-// tesseract reads an upscaled copy: on the default 800 px frame it misread
-// every third line ("adnin.exanple.com", "ofthese", "itis"); the same frame
-// at twice the size read clean (2026-12-22). Vision needed no such help.
-func (e *Engine) tesseract(file string) ([]Line, error) {
+// enlarged hands tesseract and Windows OCR a copy at twice the size when the
+// picture is narrower than below; k is the factor to divide their boxes by.
+// On the default 800 px frame tesseract misread every third line
+// ("adnin.exanple.com", "ofthese", "itis") and Windows OCR misread "47831"
+// as "47B 31" and "DOM" as "00M"; at twice the size both read near clean
+// (2026-12-22). Windows gets 2000 for tesseract, 1000 for itself: a 1280 px
+// frame it read whole at its own size lost "Remove" when doubled. Vision
+// needed no such help.
+func enlarged(file string, below int) (input string, k int, done func(), err error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, err
+		return "", 0, nil, err
 	}
 	img, err := png.Decode(f)
 	f.Close()
 	if err != nil {
-		return nil, fmt.Errorf("not a PNG: %v", err)
+		return "", 0, nil, fmt.Errorf("not a PNG: %v", err)
 	}
-	k := 1
-	if img.Bounds().Dx() < 2000 {
-		k = 2
+	if img.Bounds().Dx() >= below {
+		return file, 1, func() {}, nil
 	}
-	input := file
-	if k > 1 {
-		tmp, err := os.CreateTemp("", "tabshot-ocr-*.png")
-		if err != nil {
-			return nil, err
+	tmp, err := os.CreateTemp("", "tabshot-ocr-*.png")
+	if err != nil {
+		return "", 0, nil, err
+	}
+	done = func() { os.Remove(tmp.Name()) }
+	err = png.Encode(tmp, upscale(img, 2))
+	tmp.Close()
+	if err != nil {
+		done()
+		return "", 0, nil, err
+	}
+	return tmp.Name(), 2, done, nil
+}
+
+func (e *Engine) windows(file string) ([]Line, error) {
+	input, k, done, err := enlarged(file, 1000)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	out, err := e.runPS(input)
+	if err != nil {
+		return nil, err
+	}
+	return parseWin([]byte(out), k), nil
+}
+
+// parseWin reads the script's "x y w h text" lines (tab-separated, pixels of
+// the picture it was given) and divides by k. The "#langs" line is skipped.
+func parseWin(out []byte, k int) []Line {
+	var lines []Line
+	for _, row := range strings.Split(string(out), "\n") {
+		f := strings.SplitN(strings.TrimRight(row, "\r"), "\t", 5)
+		if len(f) != 5 || strings.TrimSpace(f[4]) == "" {
+			continue
 		}
-		defer os.Remove(tmp.Name())
-		err = png.Encode(tmp, upscale(img, k))
-		tmp.Close()
-		if err != nil {
-			return nil, err
+		var n [4]int
+		ok := true
+		for i := range n {
+			v, err := strconv.Atoi(f[i])
+			if err != nil {
+				ok = false
+			}
+			n[i] = v
 		}
-		input = tmp.Name()
+		if !ok {
+			continue
+		}
+		lines = append(lines, Line{X: n[0] / k, Y: n[1] / k, W: n[2] / k, H: n[3] / k, Text: strings.TrimSpace(f[4])})
 	}
+	return lines
+}
+
+func (e *Engine) tesseract(file string) ([]Line, error) {
+	input, k, done, err := enlarged(file, 2000)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, e.path, input, "stdout", "-l", e.langs, "tsv")

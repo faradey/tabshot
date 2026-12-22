@@ -29,6 +29,28 @@ func TestParseTSVSplitsARowAtAWideGap(t *testing.T) {
 	}
 }
 
+// The Windows script's output, read off a 2× copy: the languages line is not
+// text, a CRLF must not end up in the text, and boxes come back halved.
+func TestParseWinHalvesBoxesAndSkipsTheLanguages(t *testing.T) {
+	out := "#langs en-US\r\n" +
+		"1214\t388\t39\t16\tAdd\r\n" +
+		"335\t722\t59\t18\t47831\r\n" +
+		"garbage line\r\n"
+	got := parseWin([]byte(out), 2)
+	want := []Line{
+		{X: 607, Y: 194, W: 19, H: 8, Text: "Add"},
+		{X: 167, Y: 361, W: 29, H: 9, Text: "47831"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d: got %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 // Two columns whose rows do not line up: the order must still be by row, and
 // a line far below must not slip in between two of one row.
 func TestReadingOrderGroupsRows(t *testing.T) {

@@ -464,7 +464,11 @@ func engineLine() string {
 	if err != nil {
 		return "text: unavailable — " + err.Error()
 	}
-	return "text: " + e.Desc + " (--text on shot)"
+	desc, err := e.Probe()
+	if err != nil {
+		return "text: unavailable — " + err.Error()
+	}
+	return "text: " + desc + " (--text on shot)"
 }
 
 // printText reads the saved picture and prints one line per line of text: its
@@ -508,8 +512,9 @@ func Text(args []string) int {
 	}
 	switch len(fs.Args()) {
 	case 0:
-		fmt.Println(engineLine())
-		if _, err := ocr.Detect(); err != nil {
+		line := engineLine()
+		fmt.Println(line)
+		if strings.HasPrefix(line, "text: unavailable") {
 			return 1
 		}
 		return 0

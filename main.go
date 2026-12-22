@@ -22,8 +22,8 @@ const usage = `tabshot — pixels in, coordinates out; the page itself never lea
   tabshot reload                                 make the extension reload itself from disk (after
                                                  a change to its code; not for one that has hung)
   tabshot text [FILE.png]                        no file: can this machine read text off a
-                                                 screenshot, and with what (macOS Vision built in;
-                                                 elsewhere tesseract, if installed). With a file:
+                                                 screenshot, and with what (macOS Vision and Windows
+                                                 OCR built in; else tesseract, if installed). With a file:
                                                  its text, points in image pixels
 
 Every command below names a domain; the extension finds the tab itself and

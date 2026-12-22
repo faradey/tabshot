@@ -157,23 +157,34 @@ tabshot text    [FILE.png]
   the truth.
 
   **Which engine, and when there is none.** On macOS it is Apple's Vision,
-  run through `osascript` — part of the OS, nothing to install. Elsewhere it
-  is the `tesseract` command if it is on `PATH` (`apt install
-  tesseract-ocr`, `dnf install tesseract`, or the Windows installer), with
-  every language it has data for. With neither, the screenshot is saved as
+  run through `osascript` — part of the OS, nothing to install. On Windows
+  10/11 it is Windows.Media.Ocr, run through Windows PowerShell 5.1
+  (`powershell.exe`, also part of the OS; PowerShell 7 cannot load it); it
+  reads the languages Windows has installed with their OCR component, which
+  `tabshot text` lists — for another one, add it in Settings → Language, or
+  `Add-WindowsCapability -Online -Name Language.OCR~~~ru-RU~0.0.1.0` as
+  administrator. Then, on any OS, the `tesseract` command if it is on `PATH`
+  (`apt install tesseract-ocr`, `dnf install tesseract`, or the Windows
+  installer), with every language it has data for. With none, the screenshot is saved as
   usual and the text part is one line, `text: unavailable — <why and how to
   get one>`; the exit code stays 0, because the click before it did happen
   and must not be repeated. Check before relying on it: **`tabshot text`**
   (no file; needs no daemon) answers `text: macOS Vision` or `text:
   unavailable — …` and exits 1 for the latter, and `tabshot status` carries
   the same line. `tabshot text FILE.png` reads any picture, points in its own
-  pixels. `TABSHOT_OCR=vision|tesseract|off` picks the engine, or none, to
-  see what a caller on a machine without one gets.
+  pixels. `TABSHOT_OCR=vision|windows|tesseract|off` picks the engine, or
+  none, to see what a caller on a machine without one gets.
 
   Measured 2026-12-22 on an 800×500 frame: Vision 0.5 s and near clean;
   tesseract 0.8 s, and only after the CLI hands it the frame at twice the size
   — at 800 px it misread every third line. The first Vision call after a boot
-  took 69 s once; later ones 0.5 s. Reading is bounded at 120 s.
+  took 69 s once; later ones 0.5 s. Windows OCR, on a Windows 11 ARM64 virtual
+  machine: 10–18 s a call, about 5 s of it starting PowerShell and loading
+  WinRT; the 800 px frame (doubled by the CLI, as for tesseract) read clean
+  but for three short labels it left out ("Recorded sessions", "Add",
+  "Remove"), the same page at 1280 px whole. It is the weakest of the three on
+  the default width: pass `--width 1280` or `--full` when the small labels
+  matter. Reading is bounded at 120 s.
 
 - `reload` makes the extension reload itself from disk, for after a change
   to its code — no visit to `chrome://extensions`. It needs a live extension:
