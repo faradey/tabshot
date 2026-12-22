@@ -21,6 +21,10 @@ const usage = `tabshot — pixels in, coordinates out; the page itself never lea
   tabshot token [--copy]                         print (or copy) the token the extension must be given
   tabshot reload                                 make the extension reload itself from disk (after
                                                  a change to its code; not for one that has hung)
+  tabshot text [FILE.png]                        no file: can this machine read text off a
+                                                 screenshot, and with what (macOS Vision built in;
+                                                 elsewhere tesseract, if installed). With a file:
+                                                 its text, points in image pixels
 
 Every command below names a domain; the extension finds the tab itself and
 refuses a domain that is not on its allow list.
@@ -52,7 +56,14 @@ refuses a domain that is not on its allow list.
                                                  15 min starts a new session. Watch them on the
                                                  extension's sessions page
 
-Common flags: --shot F (take a screenshot after the action), --timeout SEC.
+Common flags: --shot F (take a screenshot after the action), --timeout SEC,
+--text (with shot or --shot: also print the text read off the saved picture,
+one line per line of text as X,Y<TAB>text, X,Y its middle in viewport CSS
+pixels: a point to click. Costs about as many tokens as the picture; the gain
+is exact characters and ready points. Reading happens on this machine, the
+extension still sends pixels only. Where no
+engine exists the line says "text: unavailable — why"; check first with
+` + "`tabshot text`" + ` or ` + "`tabshot status`" + `).
 Flags go before positional arguments. Coordinates are CSS pixels of the
 viewport. Screenshots are downscaled to 800 px wide unless --width or --full
 says otherwise; the output line gives the factor to multiply image pixels by.
@@ -76,6 +87,8 @@ func main() {
 		code = client.Reload(args)
 	case "raise":
 		code = raiseWindow(args)
+	case "text":
+		code = client.Text(args)
 	case "status", "shot", "click", "type", "key", "scroll", "refresh", "resize", "open", "upload", "copy":
 		code = client.Run(cmd, args)
 	case "help", "-h", "--help":

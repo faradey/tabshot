@@ -19,6 +19,10 @@ only while "Accept .test hosts" is on). The extension's
 result objects are the whole list above; there is no "evaluate" and no
 "get text".
 
+`--text` does not change that. It reads the PNG the CLI has already saved,
+on your machine, with an OCR engine there — the same text anyone looking at
+the picture would read, nothing the picture does not show.
+
 Why not remote debugging: the DevTools protocol hands over everything —
 every cookie, every tab, arbitrary script. This is the opposite end of that
 trade: pixels in, coordinates out, and the login sessions that are already in
@@ -130,7 +134,46 @@ tabshot copy    --domain D --at X,Y
 tabshot open    --url URL [--shot F]
 tabshot status  [--domain D]
 tabshot reload
+tabshot text    [FILE.png]
 ```
+
+- **`--text`** on `shot`, or on an action with `--shot F`, prints after the
+  `saved` line the text read off that picture, one line per line of text:
+
+  ```
+  text (macOS Vision; X,Y = middle of the line in viewport CSS px, a point to click; ...):
+  854,500	Releases
+  884,533	No releases published
+  ```
+
+  `X,Y` is the middle of the line, mapped back through the picture's scale
+  and zoom origin: a point for `click` as it stands. What it buys is
+  precision, not a smaller bill: codes, numbers and long labels come out
+  character for character, and a target's point needs no measuring by eye.
+  It is not cheaper on a dense page — a GitHub repository page read off its
+  800×585 frame came to 2139 characters, about what the frame itself costs a
+  model (~620 tokens by the rule above; 2026-12-22). It is OCR, so it
+  misreads (`admin. example. com`, a field border as `|`); the picture stays
+  the truth.
+
+  **Which engine, and when there is none.** On macOS it is Apple's Vision,
+  run through `osascript` — part of the OS, nothing to install. Elsewhere it
+  is the `tesseract` command if it is on `PATH` (`apt install
+  tesseract-ocr`, `dnf install tesseract`, or the Windows installer), with
+  every language it has data for. With neither, the screenshot is saved as
+  usual and the text part is one line, `text: unavailable — <why and how to
+  get one>`; the exit code stays 0, because the click before it did happen
+  and must not be repeated. Check before relying on it: **`tabshot text`**
+  (no file; needs no daemon) answers `text: macOS Vision` or `text:
+  unavailable — …` and exits 1 for the latter, and `tabshot status` carries
+  the same line. `tabshot text FILE.png` reads any picture, points in its own
+  pixels. `TABSHOT_OCR=vision|tesseract|off` picks the engine, or none, to
+  see what a caller on a machine without one gets.
+
+  Measured 2026-12-22 on an 800×500 frame: Vision 0.5 s and near clean;
+  tesseract 0.8 s, and only after the CLI hands it the frame at twice the size
+  — at 800 px it misread every third line. The first Vision call after a boot
+  took 69 s once; later ones 0.5 s. Reading is bounded at 120 s.
 
 - `reload` makes the extension reload itself from disk, for after a change
   to its code — no visit to `chrome://extensions`. It needs a live extension:

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/faradey/tabshot/internal/daemon"
+	"github.com/faradey/tabshot/internal/ocr"
 )
 
 type result struct {
@@ -190,10 +191,15 @@ func Run(cmd string, args []string) int {
 	replace := fs.Bool("replace", false, "type: replace the field's whole content instead of inserting at the caret")
 	noCommit := fs.Bool("no-commit", false, "type: insert only, without the change/blur that follows — for a search field that clears on blur")
 	pageURL := fs.String("url", "", "open: the page to bring up, on an allow-listed domain")
+	text := fs.Bool("text", false, "shot, or an action with --shot: also print the text read from the saved picture, each line with its middle in viewport CSS pixels")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	pos := fs.Args()
+	if *text && cmd != "shot" && *shot == "" {
+		fmt.Fprintln(os.Stderr, "--text reads the screenshot: use it with shot, or with --shot F on an action")
+		return 2
+	}
 
 	body := map[string]any{"action": cmd, "timeout": *timeout}
 	if cmd == "open" {
@@ -387,6 +393,7 @@ func Run(cmd string, args []string) int {
 			} else {
 				fmt.Println("allowed: (none — add domains in the extension's options)")
 			}
+			fmt.Println(engineLine())
 		}
 	case "upload":
 		fmt.Printf("ok — %d file(s) handed over via %s\n", res.Files, res.Via)
@@ -433,10 +440,93 @@ func Run(cmd string, args []string) int {
 			line += fmt.Sprintf("; viewport %dx%d dpr %g", res.Viewport.W, res.Viewport.H, res.Viewport.DPR)
 		}
 		fmt.Println(line)
+		if *text {
+			scale, ox, oy := 1.0, 0, 0
+			if res.Image != nil && res.Image.Scale > 0 {
+				scale, ox, oy = res.Image.Scale, res.Image.Origin.X, res.Image.Origin.Y
+			}
+			printText(file, scale, ox, oy, "viewport CSS px")
+		}
+	} else if *text {
+		// The action went through; only the picture is missing. Exit 0 all the
+		// same, so that a caller does not repeat a click that happened.
+		fmt.Println("text: none — no screenshot came back to read")
 	} else if res.Viewport != nil && cmd == "resize" {
 		fmt.Printf("viewport %dx%d dpr %g\n", res.Viewport.W, res.Viewport.H, res.Viewport.DPR)
 	}
 	return 0
+}
+
+// engineLine is the status line about reading text, so that a caller learns
+// before its first --text whether this machine can.
+func engineLine() string {
+	e, err := ocr.Detect()
+	if err != nil {
+		return "text: unavailable — " + err.Error()
+	}
+	return "text: " + e.Desc + " (--text on shot)"
+}
+
+// printText reads the saved picture and prints one line per line of text: its
+// middle mapped back through the picture's scale and origin, then the text.
+// No engine, or a failure, is a line saying so — never an empty list, which a
+// caller would take for a page without text.
+func printText(file string, scale float64, ox, oy int, unit string) bool {
+	e, err := ocr.Detect()
+	if err != nil {
+		fmt.Println("text: unavailable — " + err.Error())
+		return false
+	}
+	lines, err := e.Read(file)
+	if err != nil {
+		fmt.Printf("text: unavailable — %v\n", err)
+		return false
+	}
+	if len(lines) == 0 {
+		fmt.Printf("text (%s): no text found in the picture\n", e.Desc)
+		return true
+	}
+	// Only the middle of each box: it is the point to click, and two numbers
+	// fewer per line. With the whole box, a GitHub repository page came to
+	// 2615 characters, more tokens than the 800×585 picture it was read from
+	// (2026-12-22).
+	fmt.Printf("text (%s; X,Y = middle of the line in %s, a point to click; OCR misreads, the picture is the truth):\n", e.Desc, unit)
+	for _, l := range lines {
+		v := l.Map(scale, ox, oy)
+		fmt.Printf("%d,%d\t%s\n", v.X+v.W/2, v.Y+v.H/2, v.Text)
+	}
+	return true
+}
+
+// Text is `tabshot text [FILE.png]`: with no file, which engine this machine
+// has (or why none); with one, the text of that picture, points in its pixels.
+// Needs neither the daemon nor the extension.
+func Text(args []string) int {
+	fs := flag.NewFlagSet("text", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	switch len(fs.Args()) {
+	case 0:
+		fmt.Println(engineLine())
+		if _, err := ocr.Detect(); err != nil {
+			return 1
+		}
+		return 0
+	case 1:
+		file := fs.Arg(0)
+		if _, err := os.Stat(file); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if !printText(file, 1, 0, 0, "image px") {
+			return 1
+		}
+		return 0
+	default:
+		fmt.Fprintln(os.Stderr, "usage: tabshot text [FILE.png]")
+		return 2
+	}
 }
 
 // MaxUpload caps the files of one upload together. The daemon takes a command
