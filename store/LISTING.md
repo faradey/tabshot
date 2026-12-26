@@ -24,7 +24,7 @@ Pixels in, coordinates out. The command line can receive:
 
 It cannot receive page text, the page's HTML, cookies, form values, URLs, your list of tabs, or anything from a domain you have not allowed. There is no "evaluate" and no "get text" — the protocol has no way to ask.
 
-What it can do in an allowed tab: click at a point, type text, press keys, scroll, refresh, resize the viewport, and hand local files to a file field. It can also put the value of one text field on your clipboard; the program is told only the length, and fields holding a saved password or card are refused. Your sign-ins stay in your browser, so it works on admin panels and dashboards you are already logged in to.
+What it can do in an allowed tab: click at a point, type text, press keys, scroll, refresh, resize the viewport, and hand local files to a file field, a drop zone or an upload button. It can also put the value of one text field on your clipboard; the program is told only the length, and fields holding a saved password or card are refused. Your sign-ins stay in your browser, so it works on admin panels and dashboards you are already logged in to.
 
 How it works
 • You run the free, open-source tabshot command-line program (github.com/faradey/tabshot). It listens on 127.0.0.1 only and creates a token.
