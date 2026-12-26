@@ -458,7 +458,11 @@ async function handle(cmd, c) {
       const files = Array.isArray(cmd.files) ? cmd.files : [];
       if (!files.length) return { ok: false, error: "no files given" };
       const p = await resolvePoint(tab.id, num(cmd.x), num(cmd.y), c.allow);
-      const r = await exec(tab.id, p.frameId, pageUpload, [p.x, p.y, files]);
+      let r = await exec(tab.id, p.frameId, pageUpload, [p.x, p.y, files, false]);
+      if (r && r.none) {
+        if (r.button) r = await uploadByButton(tab.id, p, files);
+        if (r && r.none) r = await exec(tab.id, p.frameId, pageUpload, [p.x, p.y, files, true]);
+      }
       if (!r || r.error) return { ok: false, error: (r && r.error) || "the page did not take the files" };
       out.files = r.files;
       out.via = r.via;
@@ -933,11 +937,37 @@ async function toClipboard(text) {
 
 // ---------------------------------------------------------------- frames
 
-async function exec(tabId, frameId, func, args) {
+async function exec(tabId, frameId, func, args, world = "ISOLATED") {
   const target = { tabId };
   if (frameId != null) target.frameIds = [frameId];
-  const [r] = await chrome.scripting.executeScript({ target, func, args });
+  const [r] = await chrome.scripting.executeScript({ target, func, args, world });
   return r && r.result;
+}
+
+// A button with no file field around it: press it and give the files to the
+// field it opens the file dialog for. LinkedIn's application form is one — its
+// "Upload resume" button had no input within reach of any point of the dialog,
+// and a drop on it did nothing (measured 2026-12-26).
+//
+// The catching half runs in the page's own world, where a page could answer
+// anything at all; so its answer is only compared with known words, never
+// passed on.
+async function uploadByButton(tabId, p, files) {
+  const armed = await exec(tabId, p.frameId, pageCatchPicker, [files], "MAIN");
+  if (armed !== true) return { none: true };
+  let got;
+  try {
+    await exec(tabId, p.frameId, pageClick, [p.x, p.y]);
+  } finally {
+    got = await exec(tabId, p.frameId, pageCaughtPicker, [2000], "MAIN").catch(() => "gone");
+  }
+  if (got === "taken") return { via: "button", files: files.length };
+  if (got === "disabled") return { error: "the file field behind that button is disabled" };
+  if (got === "one") return { error: "that file field takes one file — upload them one at a time" };
+  if (got === "") return { none: true };
+  // No answer at all is a page that went away while it was being waited on;
+  // falling back to a drop then handed the files to the next page (2026-12-26).
+  return { error: "the button there led to another page instead of asking for a file" };
 }
 
 // Walk from the top frame down through whichever iframe sits under the point,
@@ -1396,10 +1426,11 @@ function pageKey(key) {
 // controls, or the one file input inside the nearest ancestor that has any
 // (the hidden input behind a drop zone). Open shadow roots are walked both
 // ways, since web-component drop zones keep their input inside one. With no
-// input around the point the files are dropped on it instead, as a drag from
-// the desktop would. Nothing about the page comes back: a count and which of
-// the two ways was used.
-function pageUpload(x, y, files) {
+// input around the point it says so (`none`, and whether a button is there),
+// and only when called again with `drop` are the files dropped on the point, as
+// a drag from the desktop would. Nothing about the page comes back: a count and
+// which of the ways was used.
+function pageUpload(x, y, files, drop) {
   const isFile = (n) => !!n && n.tagName === "INPUT" && String(n.type).toLowerCase() === "file";
   const inputsIn = (root) => {
     const found = [];
@@ -1465,11 +1496,90 @@ function pageUpload(x, y, files) {
     return { via: "input", files: list.length };
   }
 
+  if (!drop) {
+    let button = false;
+    for (let n = el; !button && n; n = n.getRootNode().host) {
+      button = !!n.closest("button, label, [role=button], input[type=button]");
+    }
+    return { none: true, button };
+  }
+
   const drag = (type) => new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: dt });
   el.dispatchEvent(drag("dragenter"));
   el.dispatchEvent(drag("dragover"));
   el.dispatchEvent(drag("drop"));
   return { via: "drop", files: list.length };
+}
+
+// Lie in wait for the page to open the file dialog, and hand over the files
+// instead. Runs in the page's own world: `input.click()` called by the page
+// finds the page's prototypes, not the extension's. The field may be anywhere —
+// far from the button, or created by the press and never put in the document —
+// so it is met where every way of opening the dialog passes: click() and
+// showPicker() on a file input, and a click event that reaches one (a label, a
+// dispatched event). pageCaughtPicker() undoes all of it; the timer is for a
+// command that dies in between.
+function pageCatchPicker(files) {
+  const key = Symbol.for("tabshot.upload");
+  if (window[key]) window[key].restore();
+  const proto = HTMLInputElement.prototype;
+  const isFile = (n) => n instanceof HTMLInputElement && n.type === "file";
+  const state = { got: "" };
+  const give = (input) => {
+    if (state.got) return;
+    if (input.disabled) { state.got = "disabled"; return; }
+    if (files.length > 1 && !input.multiple) { state.got = "one"; return; }
+    const dt = new DataTransfer();
+    for (const f of files) {
+      const bytes = Uint8Array.from(atob(String(f.data || "")), (c) => c.charCodeAt(0));
+      dt.items.add(new File([bytes], String(f.name || "file"), { type: String(f.type || ""), lastModified: Date.now() }));
+    }
+    state.got = "taken";
+    // The dialog answers after the page's click handler has returned, and a page
+    // may set `onchange` only after calling click().
+    setTimeout(() => {
+      input.files = dt.files;
+      input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+    }, 0);
+  };
+  const own = {};
+  for (const name of ["click", "showPicker"]) {
+    own[name] = Object.getOwnPropertyDescriptor(proto, name);
+    const real = proto[name];
+    Object.defineProperty(proto, name, {
+      configurable: true, writable: true,
+      value: function (...args) { return isFile(this) ? give(this) : real.apply(this, args); },
+    });
+  }
+  const onClick = (e) => {
+    const n = e.composedPath()[0];
+    if (isFile(n)) { e.preventDefault(); give(n); }
+  };
+  window.addEventListener("click", onClick, true);
+  const timer = setTimeout(() => state.restore(), 10000);
+  state.restore = () => {
+    clearTimeout(timer);
+    window.removeEventListener("click", onClick, true);
+    for (const name of Object.keys(own)) {
+      if (own[name]) Object.defineProperty(proto, name, own[name]);
+      else delete proto[name];
+    }
+    delete window[key];
+  };
+  Object.defineProperty(window, key, { configurable: true, value: state });
+  return true;
+}
+
+// What pageCatchPicker() caught, waiting for a page that opens the dialog a
+// moment after the press; then the page is as it was.
+async function pageCaughtPicker(maxMs) {
+  const state = window[Symbol.for("tabshot.upload")];
+  if (!state) return "gone";
+  for (const end = Date.now() + maxMs; !state.got && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+  state.restore();
+  await new Promise((r) => setTimeout(r, 0));
+  return state.got;
 }
 
 // The one page function that returns page content, and only as far as the

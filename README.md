@@ -250,9 +250,15 @@ tabshot text    [FILE.png]
   single file input inside the nearest of up to eight ancestors (the hidden
   input behind a drop zone; open shadow roots included). Two or more inputs
   at that level is a refusal rather than a guess. With no input near the
-  point, the files are dropped on it as a drag from the desktop would be. The
-  answer says which of the two was used — `via input` or `via drop` — and a
-  drop is only as good as the page's drop handler, so check with a shot.
+  point but a button there, the button is pressed and the files go to the
+  field it opens the file dialog for, wherever that field is — some forms
+  create it on the press and never put it in the page (measured 2026-12-26 on
+  a job application form). With neither, or when the button asks for no file
+  within 2 s, the files are dropped on the point as a drag from the desktop
+  would be. The answer says which was used — `via input`, `via button` or
+  `via drop` — and a drop is only as good as the page's drop handler, so check
+  with a shot. A page that opens the dialog with `showOpenFilePicker()` is not
+  covered.
   Several files need an input with `multiple`; 40 MB per command together.
 - `copy` puts the value of the text field at `--at` on the **clipboard** and
   prints only its length. It is for an API key or secret a site shows once, in
