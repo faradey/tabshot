@@ -257,8 +257,10 @@ tabshot text    [FILE.png]
   within 2 s, the files are dropped on the point as a drag from the desktop
   would be. The answer says which was used — `via input`, `via button` or
   `via drop` — and a drop is only as good as the page's drop handler, so check
-  with a shot. A page that opens the dialog with `showOpenFilePicker()` is not
-  covered.
+  with a shot. A button that asks with `showOpenFilePicker()` is covered too;
+  the page gets file handles that can be read but not written to or kept in
+  IndexedDB, so an editor that saves back into the opened file cannot. A page
+  that asks for a folder (`showDirectoryPicker()`) is not covered.
   Several files need an input with `multiple`; 40 MB per command together.
 - `copy` puts the value of the text field at `--at` on the **clipboard** and
   prints only its length. It is for an API key or secret a site shows once, in

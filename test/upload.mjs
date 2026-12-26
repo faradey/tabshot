@@ -63,12 +63,16 @@ const PAGES = {
   later: `${BTN}<script>b.onclick = () => setTimeout(() => { location.href = "/zone"; }, 400)</script>`,
   leaves: `${BTN}<script>b.onclick = () => { location.href = "/zone"; }</script>`,
   forged: `${BTN}<script>const real = Object.defineProperty; Object.defineProperty = (o, k, d) => real(o, k, k === Symbol.for("tabshot.upload") ? { configurable: true, value: { got: "SECRET page text", restore() {} } } : d)</script>`,
+  picker: `${BTN}<script>b.onclick = async () => { const [h] = await showOpenFilePicker(); handled(h); take({ files: [await h.getFile()] }); }</script>`,
+  pickers: `${BTN}<script>b.onclick = () => setTimeout(async () => { const hs = await showOpenFilePicker({ multiple: true }); take({ files: await Promise.all(hs.map((h) => h.getFile())) }); }, 600)</script>`,
+  onepick: `${BTN}<script>b.onclick = async () => { try { take({ files: [await (await showOpenFilePicker())[0].getFile()] }); } catch (e) { window.refused = e.name; } }</script>`,
   frame: `<iframe src="http://in.example.com/detached" style="border:0;width:600px;height:400px"></iframe>`,
 };
 const HEAD = `<!doctype html><body style="margin:0"><script>
 window.got = []; window.clicks = 0; addEventListener("click", (e) => { if (e.target.type !== "file") clicks++; }, true);
 window.take = (o) => got.push([...o.files].map((f) => f.name + ":" + f.size + ":" + f.type).join(","));
-window.native = () => String(HTMLInputElement.prototype.showPicker).includes("native code") && !Object.hasOwn(HTMLInputElement.prototype, "click");
+window.native = () => String(HTMLInputElement.prototype.showPicker).includes("native code") && !Object.hasOwn(HTMLInputElement.prototype, "click") && String(window.showOpenFilePicker).includes("native code");
+window.handled = async (h) => { window.handle = [h instanceof FileSystemFileHandle, h.kind, h.name, await h.queryPermission(), await h.createWritable().catch((e) => e.name)].join(" "); };
 </script>`;
 const web = http.createServer((req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -95,6 +99,8 @@ try {
     executablePath: CHROME, headless: false, viewport: { width: 900, height: 900 },
     args: ["--headless=new", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
       "--disable-features=LocalNetworkAccessChecks,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable",
+      // showOpenFilePicker() exists on secure pages only; in.example.com stays one without it.
+      "--unsafely-treat-insecure-origin-as-secure=http://example.com",
       `--host-resolver-rules=MAP *.example.com 127.0.0.1:${WEB}, MAP example.com 127.0.0.1:${WEB}`],
   });
   const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent("serviceworker"));
@@ -116,7 +122,7 @@ try {
     const page = ctx.pages().find((p) => p.url().startsWith("http://example.com/"));
     const frame = page.frames().at(-1);
     await sleep(100);
-    return { ...r, ...(await frame.evaluate(() => ({ got: window.got, clicks: window.clicks, native: window.native(), path: location.pathname }))) };
+    return { ...r, ...(await frame.evaluate(() => ({ got: window.got, clicks: window.clicks, native: window.native(), handle: window.handle, refused: window.refused, path: location.pathname }))) };
   }
   const CV = `cv.pdf:${SIZE}:application/pdf`;
   const one = (r, via) => r.ok && r.out.includes(`via ${via}`) && r.got.length === 1 && r.got[0] === CV;
@@ -140,6 +146,13 @@ try {
   check("two files into a field that takes several", r.ok && r.out.includes("2 file(s)") && r.got.length === 1 && r.got[0].startsWith(`${CV},two.txt:1:text/plain`), r);
   r = await run("detached", "cv.pdf", "two.txt");
   check("two files are refused by a field that takes one", !r.ok && /takes one file/.test(r.out) && r.got.length === 0 && r.native, r);
+  r = await run("picker");
+  check("a page that asks with showOpenFilePicker()", one(r, "button") && r.clicks === 1 && r.native, r);
+  check("it gets a handle that reads and does not write", r.handle === "true file cv.pdf granted NotAllowedError", r);
+  r = await run("pickers", "cv.pdf", "two.txt");
+  check("two files through showOpenFilePicker({ multiple }), asked late", r.ok && r.out.includes("2 file(s)") && r.got.length === 1 && r.got[0].startsWith(`${CV},two.txt:1:text/plain`) && r.native, r);
+  r = await run("onepick", "cv.pdf", "two.txt");
+  check("two files are refused by showOpenFilePicker() for one, as a closed dialog", !r.ok && /takes one file/.test(r.out) && r.got.length === 0 && r.refused === "AbortError" && r.native, r);
   r = await run("plain");
   check("a button that asks for no file gets a drop, as before", one(r, "drop") && r.native, r);
   r = await run("zone");

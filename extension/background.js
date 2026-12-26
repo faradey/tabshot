@@ -1517,23 +1517,26 @@ function pageUpload(x, y, files, drop) {
 // far from the button, or created by the press and never put in the document —
 // so it is met where every way of opening the dialog passes: click() and
 // showPicker() on a file input, and a click event that reaches one (a label, a
-// dispatched event). pageCaughtPicker() undoes all of it; the timer is for a
-// command that dies in between.
+// dispatched event). A page may also ask with showOpenFilePicker(), which has no
+// field at all and answers with handles; it gets handles that only read.
+// pageCaughtPicker() undoes all of it; the timer is for a command that dies in
+// between.
 function pageCatchPicker(files) {
   const key = Symbol.for("tabshot.upload");
   if (window[key]) window[key].restore();
   const proto = HTMLInputElement.prototype;
   const isFile = (n) => n instanceof HTMLInputElement && n.type === "file";
   const state = { got: "" };
+  const made = () => files.map((f) => {
+    const bytes = Uint8Array.from(atob(String(f.data || "")), (c) => c.charCodeAt(0));
+    return new File([bytes], String(f.name || "file"), { type: String(f.type || ""), lastModified: Date.now() });
+  });
   const give = (input) => {
     if (state.got) return;
     if (input.disabled) { state.got = "disabled"; return; }
     if (files.length > 1 && !input.multiple) { state.got = "one"; return; }
     const dt = new DataTransfer();
-    for (const f of files) {
-      const bytes = Uint8Array.from(atob(String(f.data || "")), (c) => c.charCodeAt(0));
-      dt.items.add(new File([bytes], String(f.name || "file"), { type: String(f.type || ""), lastModified: Date.now() }));
-    }
+    for (const f of made()) dt.items.add(f);
     state.got = "taken";
     // The dialog answers after the page's click handler has returned, and a page
     // may set `onchange` only after calling click().
@@ -1556,6 +1559,39 @@ function pageCatchPicker(files) {
     const n = e.composedPath()[0];
     if (isFile(n)) { e.preventDefault(); give(n); }
   };
+  // Absent on http:// pages and in browsers other than Chrome's family.
+  const picker = Object.getOwnPropertyDescriptor(window, "showOpenFilePicker");
+  const handle = (file) => {
+    const no = async () => { throw new DOMException("The file can only be read.", "NotAllowedError"); };
+    const own = {
+      kind: "file", name: file.name,
+      getFile: async () => file,
+      isSameEntry: async (other) => other === h,
+      queryPermission: async (d) => (d && d.mode === "readwrite" ? "denied" : "granted"),
+      requestPermission: async (d) => (d && d.mode === "readwrite" ? "denied" : "granted"),
+      createWritable: no, move: no, remove: no,
+    };
+    const h = Object.create(FileSystemFileHandle.prototype);
+    for (const [k, value] of Object.entries(own)) Object.defineProperty(h, k, { value });
+    return h;
+  };
+  if (picker) {
+    Object.defineProperty(window, "showOpenFilePicker", {
+      configurable: true, writable: true, enumerable: true,
+      value: async function showOpenFilePicker(options) {
+        const many = !!(options && options.multiple);
+        if (!state.got) {
+          if (files.length === 1 || many) {
+            state.got = "taken";
+            return made().map(handle);
+          }
+          state.got = "one";
+        }
+        // What the page sees when the dialog is closed with nothing chosen.
+        throw new DOMException("The user aborted a request.", "AbortError");
+      },
+    });
+  }
   window.addEventListener("click", onClick, true);
   const timer = setTimeout(() => state.restore(), 10000);
   state.restore = () => {
@@ -1565,6 +1601,7 @@ function pageCatchPicker(files) {
       if (own[name]) Object.defineProperty(proto, name, own[name]);
       else delete proto[name];
     }
+    if (picker) Object.defineProperty(window, "showOpenFilePicker", picker);
     delete window[key];
   };
   Object.defineProperty(window, key, { configurable: true, value: state });
